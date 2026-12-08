@@ -55,7 +55,6 @@ def create_app(db_path=None):
 
     @app.get("/api/health")
     def health():
-        db().execute("SELECT 1")
         return jsonify({"status": "ok", "service": "ledgerly-api"})
 
     @app.post("/api/register")
