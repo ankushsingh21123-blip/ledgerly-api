@@ -12,6 +12,7 @@ import os
 import re
 import sqlite3
 import time
+from datetime import date
 from functools import wraps
 
 from flask import Flask, g, jsonify, request
@@ -59,7 +60,9 @@ def create_app(db_path=None):
 
     @app.post("/api/register")
     def register():
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return err("expected a JSON object")
         email = str(data.get("email", "")).strip().lower()
         password = str(data.get("password", ""))
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
@@ -79,7 +82,9 @@ def create_app(db_path=None):
 
     @app.post("/api/login")
     def login():
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return err("expected a JSON object")
         email = str(data.get("email", "")).strip().lower()
         row = db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         pw = str(data.get("password", ""))
@@ -90,12 +95,14 @@ def create_app(db_path=None):
     @app.post("/api/categories")
     @auth
     def add_category():
-        data = request.get_json(silent=True) or {}
-        name = str(data.get("name", "")).strip()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return err("expected a JSON object")
+        name = data["name"].strip() if isinstance(data.get("name"), str) else ""
         budget = data.get("monthly_budget")
         if not name or len(name) > 40:
             return err("name required (max 40 chars)")
-        if budget is not None and (not isinstance(budget, (int, float)) or budget < 0):
+        if budget is not None and (type(budget) not in (int, float) or not 0 <= budget < 2**63):
             return err("monthly_budget must be a non-negative number")
         try:
             cur = db().execute(
@@ -118,15 +125,24 @@ def create_app(db_path=None):
     @app.post("/api/expenses")
     @auth
     def add_expense():
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return err("expected a JSON object")
         amount = data.get("amount")
         day = str(data.get("date", ""))
-        if not isinstance(amount, (int, float)) or isinstance(amount, bool) or amount <= 0:
+        if type(amount) not in (int, float) or not 0 < amount < 2**63 or not round(amount, 2):
             return err("amount must be a positive number")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
             return err("date must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            return err("date must be a calendar day")
+        category = data.get("category_id")
+        if type(category) is not int or not 0 < category < 2**63:
+            return err("category_id must be a positive integer")
         cat = db().execute(
-            "SELECT id FROM categories WHERE user_id=? AND id=?", (g.uid, data.get("category_id"))
+            "SELECT id FROM categories WHERE user_id=? AND id=?", (g.uid, category)
         ).fetchone()
         if not cat:
             return err("unknown category_id", 404)
@@ -152,6 +168,10 @@ def create_app(db_path=None):
     def summary(month):
         if not re.fullmatch(r"\d{4}-\d{2}", month):
             return err("month must be YYYY-MM")
+        try:
+            date.fromisoformat(month + "-01")
+        except ValueError:
+            return err("invalid calendar month")
         rows = db().execute(
             """SELECT c.name, c.monthly_budget, COALESCE(SUM(e.amount),0) AS spent
                FROM categories c LEFT JOIN expenses e

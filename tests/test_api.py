@@ -83,3 +83,21 @@ def test_duplicate_category(client):
     h = signup(client)
     assert client.post("/api/categories", json={"name": "Food"}, headers=h).status_code == 201
     assert client.post("/api/categories", json={"name": "Food"}, headers=h).status_code == 409
+
+
+def test_valid_calendar_days_and_numeric_budgets(client):
+    h = signup(client)
+    for budget in [True, float("inf"), 10**400]:
+        r = client.post("/api/categories", json={"name": "Test", "monthly_budget": budget}, headers=h)
+        assert r.status_code == 400
+    cid = client.post("/api/categories", json={"name": "Test"}, headers=h).get_json()["id"]
+    expense = {"category_id": cid, "amount": 12, "date": "2024-02-29"}
+    for change in [{"date": "2025-02-29"}, {"date": "2024-04-31"}, {"amount": float("nan")}, {"amount": 10**400}]:
+        assert client.post("/api/expenses", json={**expense, **change}, headers=h).status_code == 400
+    assert client.post("/api/expenses", json=expense, headers=h).status_code == 201
+
+
+def test_non_object_payloads(client):
+    h = signup(client)
+    for endpoint in ("login", "register", "categories", "expenses"):
+        assert client.post("/api/" + endpoint, json=["example"], headers=h).status_code == 400
